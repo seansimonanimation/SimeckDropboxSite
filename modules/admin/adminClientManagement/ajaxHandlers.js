@@ -106,6 +106,27 @@ function initClientPageListeners() {
         });
     });
 
+    // Document Wizard button
+    document.querySelectorAll('.document-wizard-button').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            var clientId = this.dataset.clientId;
+            fetch('?action=loadDocumentWizard&clientId=' + encodeURIComponent(clientId), {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
+            .then(function(r) { return r.text(); })
+            .then(function(html) {
+                var existing = document.getElementById('fi-Document-Wizard');
+                if (existing) existing.remove();
+                document.body.insertAdjacentHTML('beforeend', html);
+            })
+            .catch(function(err) {
+                console.error('Failed to load Document Wizard:', err);
+                alert('Failed to load Document Wizard.');
+            });
+        });
+    });
+
+
     // File selected → upload
     const fileInput = document.getElementById('clientFileUploadInput');
     if (fileInput) {

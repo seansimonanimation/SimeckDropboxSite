@@ -73,7 +73,7 @@ function GenerateClientCards(){
         // Row: Documents
         echo '<tr>';
         echo '<td class="client-label" style="vertical-align:top;">Documents</td>';
-        echo '<td>' . DisplayClientDocuments($client['username']) . '</td>';
+        echo '<td>' . DisplayClientDocuments($client['username'], $client['firstname'], $client['lastname']) . '</td>';
         echo '</tr>';
 
         echo '</tbody>';
@@ -163,7 +163,8 @@ function SelectClientDocuments($email){
 }
 
 
-function DisplayClientDocuments($email){
+function DisplayClientDocuments($email, $firstname, $lastname){
+
     $documents = SelectClientDocuments($email);
     $html = '<div class="client-documents-list">';
     foreach($documents as $doc){
@@ -175,7 +176,13 @@ function DisplayClientDocuments($email){
     }
     // Upload button
     $html .= '<button class="upload-file-button" data-client-id="' . htmlspecialchars($email) . '">+ Upload Document</button>';
+    // Document Wizard button
+    $html .= '<button class="document-wizard-button" 
+        data-client-id="' . htmlspecialchars($email) . '" 
+        data-firstname="' . htmlspecialchars($firstname) . '" 
+        data-lastname="' . htmlspecialchars($lastname) . '">Document Wizard</button>';
     $html .= '</div>';
+
     return $html;
 }
 
@@ -316,4 +323,71 @@ function DisplayClientDocumentsClient($email){
     }
     $html .= '</tbody></table>';
     return $html;
+}
+function LoadDocumentWizardIsland($clientEmail, $clientFirstname, $clientLastname) {
+    $adminUsername = $_SESSION['username'] ?? '';
+    $dateGenerated = date('Y-m-d H:i:s');
+
+    ob_start();
+    include __ROOT__ . '/modules/admin/adminClientManagement/submodules/documentWizard.php';
+    $body = ob_get_clean();
+
+    return SpawnFloatingIsland($body, 'Document Wizard');
+}
+
+function GenerateServiceContract($clientEmail, $data) {
+    $firstname = '';
+    $lastname  = '';
+
+    // Look up client name for folder path
+    $clientRow = PullDBValues("firstname, lastname", "clients", "username", $clientEmail)[0] ?? null;
+    if ($clientRow) {
+        $firstname = $clientRow['firstname'] ?? '';
+        $lastname  = $clientRow['lastname'] ?? '';
+    }
+
+    $folderPath = '/files/Corporate/ClientDocuments/' . htmlspecialchars($lastname) . ', ' . htmlspecialchars($firstname) . '/';
+    $fileName   = 'ServiceContract_' . str_replace('@', '_', $clientEmail) . '_' . date('YmdHis') . '.docx';
+    $filePath   = $folderPath . $fileName;
+    $systemFilePath = __ROOT__ . $filePath;
+
+    $dir = dirname($systemFilePath);
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+    }
+
+    $templatePath = __ROOT__ . '/files/Corporate/ClientDocuments/Templates/ClientContractTemplate.docx';
+    $processor = new \PhpOffice\PhpWord\TemplateProcessor($templatePath);
+
+    $processor->setValue('EFFECTIVEDATE', $data['effectiveDate'] ?? '');
+    $processor->setValue('PoCEMAIL', $data['pocEmail'] ?? '');
+    $processor->setValue('CLIENTNAME', $data['clientName'] ?? '');
+    $processor->setValue('CLIENTEMAIL', $data['clientEmail'] ?? '');
+    $processor->setValue('PROJECTDESCRIPTION', $data['projectDescription'] ?? '');
+    $processor->setValue('TOTALFEES', $data['totalFees'] ?? '');
+    $processor->setValue('PAYMENTMETHOD', $data['paymentMethod'] ?? '');
+    $processor->setValue('UPDATEMEETINGFREQUENCY', $data['updateMeetingFrequency'] ?? '');
+    $processor->setValue('USERNAME', $data['adminUsername'] ?? '');
+    $processor->setValue('PoCSIGNATURE', '');
+    $processor->setValue('USERTITLE', '');
+    $processor->setValue('DATEGENERATED', $data['dateGenerated'] ?? '');
+
+    $processor->saveAs($systemFilePath);
+
+    $pdo = DBConnect();
+    $stmt = $pdo->prepare("INSERT INTO clientdocuments (owner, filepath, uploaded_by, upload_time) VALUES (?, ?, ?, ?)");
+    $stmt->execute([
+        $clientEmail,
+        $filePath,
+        $_SESSION['username'] ?? 'admin',
+        $data['dateGenerated'] ?? date('Y-m-d H:i:s')
+    ]);
+
+    $uploadID = $pdo->lastInsertId();
+
+    return [
+        'success' => true,
+        'downloadUrl' => 'download.php?download=' . urlencode(Generateb64EncodedDownloadLink($clientEmail, $uploadID)),
+        'fileName' => basename($filePath)
+    ];
 }

@@ -1,5 +1,11 @@
 <?php
 // ── AJAX Handlers ──
+ob_start();
+
+include_once __ROOT__ . '/libraries/floatingIslandLib.php';
+include_once __ROOT__ . '/libraries/clientManagement/adminClientManagementLib.php';
+include_once __ROOT__ . '/libraries/db.php';
+
 
 // Toggle active status
 if(isset($_GET['toggleActive'])){
@@ -42,4 +48,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['uploaded_file'])) {
     if ($client) {
         UploadClientDocument($client['username'], $client['firstname'], $client['lastname'], $_FILES['uploaded_file']);
     }
+}
+
+// ── Load Document Wizard island ──
+if (isset($_GET['action']) && $_GET['action'] === 'loadDocumentWizard' && isset($_GET['clientId'])) {
+    $pdo = DBConnect();
+    $clientEmail = $_GET['clientId'];
+    $stmt = $pdo->prepare("SELECT firstname, lastname FROM clients WHERE username = ?");
+    $stmt->execute([$clientEmail]);
+    $client = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($client) {
+        echo LoadDocumentWizardIsland($clientEmail, $client['firstname'], $client['lastname']);
+    } else {
+        http_response_code(404);
+        echo 'Client not found.';
+    }
+    exit;
 }

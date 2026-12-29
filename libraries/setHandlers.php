@@ -474,3 +474,39 @@ if (isset($_GET['action']) && $_GET['action'] === 'portfolio_remove_cover' && $_
     echo json_encode($result);
     exit;
 }
+// ════════════════════════════════════════════════════════
+// AJAX: Generate Service Contract (GET-based)
+// ════════════════════════════════════════════════════════
+if (isset($_GET['action']) && $_GET['action'] === 'generateServiceContract') {
+    header('Content-Type: application/json');
+    
+    include_once __ROOT__ . '/libraries/clientManagement/adminClientManagementLib.php';
+    
+    // Validate required fields
+    $required = ['clientEmail', 'effectiveDate', 'pocEmail', 'clientName', 
+                 'projectDescription', 'totalFees', 'paymentMethod', 
+                 'updateMeetingFrequency', 'dateGenerated'];
+    foreach ($required as $field) {
+        if (empty($_GET[$field])) {
+            echo json_encode(['success' => false, 'error' => "Missing: $field"]);
+            exit;
+        }
+    }
+    
+    $data = [
+        'effectiveDate'          => $_GET['effectiveDate'],
+        'pocEmail'               => $_GET['pocEmail'],
+        'clientName'             => $_GET['clientName'],
+        'clientEmail'            => $_GET['clientEmail'],
+        'projectDescription'     => $_GET['projectDescription'],
+        'totalFees'              => $_GET['totalFees'],
+        'paymentMethod'          => $_GET['paymentMethod'],
+        'updateMeetingFrequency' => $_GET['updateMeetingFrequency'],
+        'adminUsername'          => $_GET['adminUsername'] ?? $_SESSION['username'] ?? 'admin',
+        'dateGenerated'          => $_GET['dateGenerated'],
+    ];
+    
+    $result = GenerateServiceContract($_GET['clientEmail'], $data);
+    echo json_encode($result);
+    exit;
+}
