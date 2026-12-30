@@ -1,6 +1,8 @@
 <?php
 // ── Generate Service Contract Endpoint ──
-// Receives POST: clientEmail, effectiveDate, pocEmail, clientName, projectDescription, totalFees, paymentMethod, updateMeetingFrequency, adminUsername, dateGenerated
+// Receives POST: clientEmail, clientName, clientAddress, effectiveDate, pocEmail, pocSignature,
+//                projectName, projectDescription, userTitle, totalFees, paymentMethod,
+//                updateMeetingFrequency, adminUsername, dateGenerated
 // Returns: JSON with success status, fileName, downloadUrl
 
 // Prevent direct access
@@ -18,19 +20,21 @@ while (ob_get_level()) {
 // Set JSON header
 header('Content-Type: application/json');
 
-// Include required libraries
-include_once __DIR__ . '/../..//db.php';
+// ── Session + libraries (REQUIRED — the old file had none of these) ──
+include_once __ROOT__ . '/libraries/session.php';                    // starts session + defines __ROOT__
+include_once __ROOT__ . '/libraries/db.php';                         // DBConnect, PullDBValues
+include_once __ROOT__ . '/libraries/tokenlib.php';                   // Generateb64EncodedDownloadLink
+include_once __ROOT__ . '/libraries/clientManagement/adminClientManagementLib.php'; // GenerateServiceContract + helpers
 
 // Verify user is admin or artist
 $role = $_SESSION['tempRole'] ?? $_SESSION['role'] ?? '';
-$allowedRoles = ['admin', 'artist'];
-if (!in_array($role, $allowedRoles)) {
+if (!in_array($role, ['admin', 'artist'])) {
     echo json_encode(['success' => false, 'error' => 'Access denied']);
     exit;
 }
 
 // Validate required fields
-$requiredFields = ['clientEmail', 'effectiveDate', 'pocEmail', 'clientName', 'projectDescription', 'totalFees', 'paymentMethod', 'updateMeetingFrequency'];
+$requiredFields = ['clientEmail','clientName','clientAddress','effectiveDate','pocEmail','pocSignature','projectName','projectDescription','userTitle','totalFees','paymentMethod','updateMeetingFrequency'];
 foreach ($requiredFields as $field) {
     if (empty($_POST[$field])) {
         echo json_encode(['success' => false, 'error' => "Missing required field: $field"]);
@@ -42,9 +46,13 @@ foreach ($requiredFields as $field) {
 $data = [
     'effectiveDate'          => $_POST['effectiveDate']          ?? '',
     'pocEmail'               => $_POST['pocEmail']               ?? '',
+    'pocSignature'           => $_POST['pocSignature']           ?? '',
     'clientName'             => $_POST['clientName']             ?? '',
     'clientEmail'            => $_POST['clientEmail']            ?? '',
+    'clientAddress'          => $_POST['clientAddress']          ?? '',
+    'projectName'            => $_POST['projectName']            ?? '',
     'projectDescription'     => $_POST['projectDescription']     ?? '',
+    'userTitle'              => $_POST['userTitle']              ?? '',
     'totalFees'              => $_POST['totalFees']              ?? '',
     'paymentMethod'          => $_POST['paymentMethod']          ?? '',
     'updateMeetingFrequency' => $_POST['updateMeetingFrequency'] ?? '',

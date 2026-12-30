@@ -139,7 +139,10 @@ $dateGeneratedValue= htmlspecialchars($dateGenerated ?? '');
                 <label>Client Email <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[CLIENTEMAIL]]])</span></label>
                 <input type="email" name="clientEmail" value="<?= $clientEmailValue ?>" readonly>
             </div>
-
+            <div class="dw-form-group">
+                <label>Client Address <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[CLIENTADDRESS]]])</span></label>
+                <textarea name="clientAddress" required></textarea>
+            </div>
             <div class="dw-form-group">
                 <label>Effective Date <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[EFFECTIVEDATE]]])</span></label>
                 <input type="date" name="effectiveDate" required>
@@ -149,7 +152,14 @@ $dateGeneratedValue= htmlspecialchars($dateGenerated ?? '');
                 <label>PoC Email <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[PoCEMAIL]]])</span></label>
                 <input type="email" name="pocEmail" required>
             </div>
-
+            <div class="dw-form-group">
+                <label>PoC Signature (display name) <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[PoCSIGNATURE]]])</span></label>
+                <input type="text" name="pocSignature" required>
+            </div>
+            <div class="dw-form-group">
+                <label>Project Name <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[PROJECTNAME]]])</span></label>
+                <input type="text" name="projectName" required>
+            </div>
             <div class="dw-form-group">
                 <label>Project Description <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[PROJECTDESCRIPTION]]])</span></label>
                 <textarea name="projectDescription" required></textarea>
@@ -174,7 +184,10 @@ $dateGeneratedValue= htmlspecialchars($dateGenerated ?? '');
                 <label>Admin Username <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[USERNAME]]])</span></label>
                 <input type="text" name="adminUsername" value="<?= $adminUsernameValue ?>" readonly>
             </div>
-
+            <div class="dw-form-group">
+                <label>User Title <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[USERTITLE]]])</span></label>
+                <input type="text" name="userTitle" required>
+            </div>
             <div class="dw-form-group">
                 <label>Date Generated <span style="font-weight:normal;font-size:0.8rem;color:var(--color-text-dim, #666);">([[[DATEGENERATED]]])</span></label>
                 <input type="text" name="dateGenerated" value="<?= $dateGeneratedValue ?>" readonly>
@@ -195,6 +208,12 @@ $dateGeneratedValue= htmlspecialchars($dateGenerated ?? '');
 
 <script>
 (function() {
+    // Local-safe HTML escaper so we don't depend on a global that may not be loaded here.
+    function htmlEscape(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+            return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
+        });
+    }
     // Tab switching
     document.querySelectorAll('.dw-tab-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
@@ -218,23 +237,10 @@ if (form) {
         status.textContent = 'Generating contract…';
 
         try {
-            // Build query string from form data
-            var params = new URLSearchParams();
-            params.append('action', 'generateServiceContract');
-            params.append('clientEmail', formData.get('clientEmail'));
-            params.append('effectiveDate', formData.get('effectiveDate'));
-            params.append('pocEmail', formData.get('pocEmail'));
-            params.append('clientName', formData.get('clientName'));
-            params.append('projectDescription', formData.get('projectDescription'));
-            params.append('totalFees', formData.get('totalFees'));
-            params.append('paymentMethod', formData.get('paymentMethod'));
-            params.append('updateMeetingFrequency', formData.get('updateMeetingFrequency'));
-            params.append('adminUsername', formData.get('adminUsername'));
-            params.append('dateGenerated', formData.get('dateGenerated'));
-            
-            var resp = await fetch(window.location.href + '&' + params.toString(), {
-                method: 'GET',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            var resp = await fetch('modules/admin/adminClientManagement/endpoints/generateServiceContractEndpoint.php', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: formData
             });
 
             var data = await resp.json();
@@ -242,8 +248,15 @@ if (form) {
             if (data.success) {
                 status.className = 'dw-status success';
                 status.innerHTML = '✅ Contract generated: <strong>' + htmlEscape(data.fileName) + '</strong><br>' +
-                    '<a href="' + htmlEscape(data.downloadUrl) + '" class="dw-download-link" target="_blank" rel="noopener">Download .docx</a>';
+                    '<a href="' + htmlEscape(data.downloadUrl) + '" class="dw-download-link" target="_blank" rel="noopener">Download PDF</a>' +
+                    '<div style="margin-top:6px;font-size:0.78rem;color:var(--color-text-dim,#666);">Client card updated — close this island to see it.</div>';
+                // Refresh the client card behind the island so the new PDF shows up.
+                // The island lives outside #content, so refreshContent() won't touch this message.
+                if (typeof refreshContent === 'function') {
+                    refreshContent().catch(function (e) { console.warn('Card refresh failed:', e); });
+                }
             } else {
+
                 status.className = 'dw-status error';
                 status.textContent = 'Error: ' + (data.error || 'unknown');
             }
@@ -255,3 +268,4 @@ if (form) {
 }});
 
 </script>
+

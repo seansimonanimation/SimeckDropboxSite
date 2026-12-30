@@ -510,3 +510,4 @@ if (isset($_GET['action']) && $_GET['action'] === 'generateServiceContract') {
     echo json_encode($result);
     exit;
 }
+

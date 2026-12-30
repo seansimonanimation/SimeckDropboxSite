@@ -105,7 +105,6 @@ function initClientPageListeners() {
             fileInput.click();
         });
     });
-
     // Document Wizard button
     document.querySelectorAll('.document-wizard-button').forEach(function(btn) {
         btn.addEventListener('click', function() {
@@ -114,17 +113,37 @@ function initClientPageListeners() {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             })
             .then(function(r) { return r.text(); })
-            .then(function(html) {
-                var existing = document.getElementById('fi-Document-Wizard');
-                if (existing) existing.remove();
+             .then(function(html) {
+                // Remove any previously-opened Document Wizard island.
+                // Its id is "fi-Document Wizard" (a SPACE), so locate it via the
+                // unique form id instead.
+                var prevForm = document.getElementById('dw-service-contract-form');
+                if (prevForm) {
+                    var prev = prevForm.closest('.floating-island') || prevForm;
+                    prev.remove();
+                }
+
                 document.body.insertAdjacentHTML('beforeend', html);
+
+                // insertAdjacentHTML does NOT run <script> tags — re-create each
+                // as a live node inside the just-inserted island so its JS executes.
+                var formEl = document.getElementById('dw-service-contract-form');
+                var island = formEl && formEl.closest('.floating-island');
+                if (island) {
+                    Array.prototype.slice.call(island.querySelectorAll('script')).forEach(function(old) {
+                        var s = document.createElement('script');
+                        for (var i = 0; i < old.attributes.length; i++) {
+                            s.setAttribute(old.attributes[i].name, old.attributes[i].value);
+                        }
+                        s.textContent = old.textContent;
+                        old.parentNode.replaceChild(s, old);   // replacement triggers execution
+                    });
+                }
             })
-            .catch(function(err) {
-                console.error('Failed to load Document Wizard:', err);
-                alert('Failed to load Document Wizard.');
-            });
-        });
-    });
+        })
+    })
+    
+
 
 
     // File selected → upload
