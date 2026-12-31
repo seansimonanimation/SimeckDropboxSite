@@ -10,6 +10,7 @@
 include_once __ROOT__ . '/libraries/session.php';
 include_once __ROOT__ . '/libraries/db.php';
 include_once __ROOT__ . '/libraries/artistmanagementlib.php';
+include_once __ROOT__ . '/libraries/documentFieldsLib.php';
 
 // ════════════════════════════════════════════════════════════
 //  HANDLERS
@@ -87,7 +88,110 @@ if (isset($_GET['remove_secondary_role']) && isset($_GET['id'])) {
                     </tbody>
                 </table>
             <?php endif; ?>
+            
         </div>
+        <!-- ════════════════════════════════════════════════ -->
+        <!--  DOCUMENT GENERATOR OPTIONS CARD                -->
+        <!-- ════════════════════════════════════════════════ -->
+        <style>
+            .docgen-parent-row, .docgen-field-row {
+                display: flex; align-items: center; gap: 8px;
+                padding: 6px 0; border-bottom: 1px solid rgba(128,128,128,0.18);
+            }
+            .docgen-parent-open {
+                flex: 1; text-align: left; background: transparent; border: none;
+                color: inherit; font: inherit; cursor: pointer; padding: 4px 6px; border-radius: 6px;
+            }
+            .docgen-parent-open:hover { background: rgba(128,128,128,0.14); }
+            .docgen-parent-name { font-weight: 600; }
+            .docgen-parent-token, .docgen-field-token { opacity: .5; font-size: .75rem; font-family: monospace; }
+            .docgen-parent-delete, .docgen-field-delete {
+                background: transparent; border: none; cursor: pointer; color: #e05555;
+                font-size: 1rem; line-height: 1; padding: 4px 8px; border-radius: 6px;
+            }
+            .docgen-parent-delete:hover, .docgen-field-delete:hover { background: rgba(224,85,85,0.14); }
+            .docgen-field-name { flex: 1; }
+            .docgen-field-type { opacity: .72; font-size: .85rem; white-space: nowrap; }
+            .docgen-empty { opacity: .6; font-style: italic; padding: 8px 0; margin: 0; }
+            .docgen-addfield-form { margin-top: 12px; display: grid; gap: 8px; }
+            .docgen-addfield-form .module-input, .docgen-addfield-form select { width: 100%; }
+        </style>
+
+        <div class="module-card module-card--span-1">
+            <h2>Document Generator Options</h2>
+            <p>Manage the document types the generator can build, and the fields each one carries.</p>
+
+            <div id="docgen-parent-list" class="docgen-parent-list">
+                <?= RenderParentListHTML(DBConnect()) ?>
+            </div>
+
+            <form id="docgen-add-parent" style="margin-top:1rem;">
+                <input type="text" name="nice_name" class="module-input"
+                       placeholder="New document type (e.g. Artist Contract)" required
+                       style="width:100%; margin-bottom:0.5rem;">
+                <button type="submit" class="module-button">+ Add Type</button>
+            </form>
+        </div>
+
+        <script>
+        (function () {
+            var listEl = document.querySelector('#docgen-parent-list');
+            if (!listEl) return;
+            var form      = document.querySelector('#docgen-add-parent');
+            var EP        = 'libraries/endpoints/documentFieldsEndpoint.php';
+
+            // Add a new document type
+            form.addEventListener('submit', function (e) {
+                e.preventDefault();
+                var name = form.querySelector('input[name=nice_name]').value.trim();
+                if (!name) return;
+                Helpers.post(EP, { action: 'add_parent', nice_name: name })
+                    .then(function (r) {
+                        if (r.success) { listEl.innerHTML = r.list_html; form.reset(); }
+                        else { Helpers.alertIsland('Add failed', r.error || 'Unknown error', 'error'); }
+                    })
+                    .catch(function (err) { Helpers.alertIsland('Add failed', err.message, 'error'); });
+            });
+
+            // Open island / delete parent (event-delegated)
+            listEl.addEventListener('click', function (e) {
+                var openBtn = e.target.closest('.docgen-parent-open');
+                var openBtn = e.target.closest('.docgen-parent-open');
+                if (openBtn) {
+                    var token = openBtn.getAttribute('data-token');
+                    Helpers.post(EP, { action: 'get_island', parent: token })
+                        .then(function (r) {
+                            if (r.success) {
+                                document.querySelectorAll('.floating-island').forEach(function (n) {
+                                    if (n.querySelector('.docgen-island')) n.remove();   // one island at a time
+                                });
+                                injectIslandHTML(r.island_html);
+                            } else {
+                                Helpers.alertIsland('Open failed', r.error || 'Unknown error', 'error');
+                            }
+                        })
+                        .catch(function (err) { Helpers.alertIsland('Open failed', err.message, 'error'); });
+                    return;
+                }
+
+                var delBtn = e.target.closest('.docgen-parent-delete');
+                if (delBtn) {
+                    var token = delBtn.getAttribute('data-token');
+                    var name  = delBtn.getAttribute('data-name');
+                    Helpers.confirm('Delete "' + name + '" and ALL of its fields? This cannot be undone.')
+                        .then(function (ok) {
+                            if (!ok) return;
+                            Helpers.post(EP, { action: 'delete_parent', token: token })
+                                .then(function (r) {
+                                    if (r.success) { listEl.innerHTML = r.list_html; }
+                                    else { Helpers.alertIsland('Delete failed', r.error || 'Unknown error', 'error'); }
+                                })
+                                .catch(function (err) { Helpers.alertIsland('Delete failed', err.message, 'error'); });
+                        });
+                }
+            });
+        })();
+        </script>
 
     </div>
     <script>
@@ -107,6 +211,19 @@ if (isset($_GET['remove_secondary_role']) && isset($_GET['id'])) {
         });
     });
 })();
+function injectIslandHTML(html) {
+    var tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    // Re-create every <script> (at any depth) so it runs once inserted into the live document
+    Array.prototype.slice.call(tmp.querySelectorAll('script')).forEach(function (old) {
+        var s = document.createElement('script');
+        for (var i = 0; i < old.attributes.length; i++) s.setAttribute(old.attributes[i].name, old.attributes[i].value);
+        s.textContent = old.textContent;
+        old.parentNode.replaceChild(s, old);
+    });
+    while (tmp.firstChild) document.body.appendChild(tmp.firstChild);
+}
+
 </script>
 
 </div>
