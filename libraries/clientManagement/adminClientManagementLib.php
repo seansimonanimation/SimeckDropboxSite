@@ -3,6 +3,14 @@ include_once __DIR__ .'/../session.php';
 include_once __ROOT__ . '/libraries/sharedlib.php';
 include_once __ROOT__ . '/download.php';
 
+// ── TEMPORARY debug logger for the contract pipeline (delete after diagnosis) ──
+function SimeckDebugLog($step, $detail = '') {
+    $line = sprintf('[%s] [%s] %s%s', date('Y-m-d H:i:s'), $step, is_string($detail) ? $detail : json_encode($detail), PHP_EOL);
+    @error_log($line);
+    @file_put_contents(__ROOT__ . '/logs/simeck_contract_debug.log', $line, FILE_APPEND);
+}
+
+
 function GenerateClientCards(){
     if(isset($_GET['searchClient'])){
         $clients = GetSearchedClient($_GET['searchClient']);
@@ -159,8 +167,11 @@ function ToggleClientActive($email){
 // ── Document Management ──
 
 function SelectClientDocuments($email){
-    return PullDBValues("uploadID, filepath, uploaded_by, upload_time", "clientdocuments", "owner", $email);
+    $rows = PullDBValues("uploadID, filepath, uploaded_by, upload_time", "clientdocuments", "owner", $email);
+    SimeckDebugLog('DOCLIST', 'owner="' . $email . '" → ' . count($rows) . ' row(s)');
+    return $rows;
 }
+
 
 
 function DisplayClientDocuments($email, $firstname, $lastname){
@@ -329,49 +340,85 @@ function LoadDocumentWizardIsland($clientEmail, $clientFirstname, $clientLastnam
     $dateGenerated = date('Y-m-d H:i:s');
 
     ob_start();
-    include __ROOT__ . '/modules/admin/adminClientManagement/submodules/documentWizard.php';
+  include __ROOT__ . '/modules/admin/adminClientManagement/submodules/DocumentWizard.php';
     $body = ob_get_clean();
 
     return SpawnFloatingIsland($body, 'Document Wizard');
 }
 
 function GenerateServiceContract($clientEmail, $data) {
+    SimeckDebugLog('GENC', 'ENTER clientEmail="' . $clientEmail . '"');
+
     $firstname = '';
     $lastname  = '';
 
-    // Look up client name for folder path
     $clientRow = PullDBValues("firstname, lastname", "clients", "username", $clientEmail)[0] ?? null;
+    SimeckDebugLog('GENC', 'clients lookup → ' . json_encode($clientRow));
     if ($clientRow) {
         $firstname = $clientRow['firstname'] ?? '';
         $lastname  = $clientRow['lastname']  ?? '';
     }
 
     $folderPath = '/files/Corporate/ClientDocuments/' . $lastname . ', ' . $firstname . '/';
-    $fileName   = 'ServiceContract_' . str_replace('@', '_', $clientEmail) . '_' . date('Y-m-d') . '.pdf';
+    $fileName   = 'ServiceContract_' . str_replace('@', '_', $clientEmail) . '_' . date('YmdHis') . '.pdf';
     $filePath   = $folderPath . $fileName;
     $systemFilePath = __ROOT__ . $filePath;
+    SimeckDebugLog('GENC', 'target=' . $systemFilePath);
 
     $dir = dirname($systemFilePath);
     if (!is_dir($dir)) {
-        mkdir($dir, 0755, true);
+        $mk = @mkdir($dir, 0755, true);
+        SimeckDebugLog('GENC', 'mkdir → ' . var_export($mk, true) . (error_get_last()['message'] ?? ''));
     }
 
-    // ── Template ──
     $templateDocx = __ROOT__ . '/files/Corporate/ClientDocuments/Templates/ClientContractTemplate.docx';
     if (!file_exists($templateDocx)) {
+        SimeckDebugLog('GENC', 'TEMPLATE MISSING: ' . $templateDocx);
         return ['success' => false, 'error' => 'Contract template not found: ' . $templateDocx];
     }
 
-    // ── Token map (all 14 template tokens → values) ──
+    require_once __ROOT__ . '/vendor/autoload.php';
+    static $dompdfAutoloadRegistered = false;
+    if (!$dompdfAutoloadRegistered) {
+        // Dompdf + its sibling libraries are vendored under libraries/dompdf/ (NOT
+        // in vendor/), so register them manually — one PSR-4 entry per package,
+        // matching each package's own composer.json autoload config.
+        $dompdfPsr4 = [
+            'Dompdf\\'          => __ROOT__ . '/libraries/dompdf/dompdf/src/',
+            'FontLib\\'         => __ROOT__ . '/libraries/dompdf/php-font-lib/src/FontLib/',
+            'Svg\\'             => __ROOT__ . '/libraries/dompdf/php-svg-lib/src/Svg/',
+            'Sabberworm\\CSS\\' => __ROOT__ . '/libraries/dompdf/php-css-parser/src/',
+        ];
+        // Dompdf's composer.json "classmap": Cpdf is namespace Dompdf but sits in lib/.
+        $dompdfClassmap = [
+            'Dompdf\\Cpdf' => __ROOT__ . '/libraries/dompdf/dompdf/lib/Cpdf.php',
+        ];
+        spl_autoload_register(function ($class) use ($dompdfPsr4, $dompdfClassmap) {
+            if (isset($dompdfClassmap[$class])) { require_once $dompdfClassmap[$class]; return; }
+            foreach ($dompdfPsr4 as $prefix => $baseDir) {
+                if (strpos($class, $prefix) === 0) {
+                    $path = $baseDir . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+                    if (file_exists($path)) { require_once $path; }
+                    return; // ours but file missing -> stop; don't leak to other autoloaders
+                }
+            }
+            // Anything else (Masterminds\, PhpOffice\, ...) is already handled by vendor/autoload.php
+        });
+        $dompdfAutoloadRegistered = true;
+    }
+    SimeckDebugLog('GENC', 'Dompdf=' . var_export(class_exists('\Dompdf\Dompdf'), true)
+        . ' Cpdf=' . var_export(class_exists('\Dompdf\Cpdf'), true)
+        . ' FontLib=' . var_export(class_exists('\FontLib\Font'), true)
+        . ' Css=' . var_export(class_exists('\Sabberworm\CSS\Parser'), true)
+        . ' Html5=' . var_export(class_exists('\Masterminds\HTML5'), true));
+
     $effTs = strtotime($data['effectiveDate'] ?? '');
     $effectiveDateFormatted = ($effTs !== false) ? date('F j, Y', $effTs) : ($data['effectiveDate'] ?? '');
-
     $ts = strtotime($data['dateGenerated'] ?? '');
     if ($ts === false || ($ts > 0 && date('Y', $ts) < 2000)) {
         $ts = strtotime(str_replace(['MM','DD','YYYY'], ['m','d','Y'], $data['dateGenerated'] ?? ''));
     }
     $dateGeneratedFormatted = ($ts !== false) ? date('F j, Y', $ts) : ($data['dateGenerated'] ?? '');
-
     $fee = (float)($data['totalFees'] ?? 0);
     $feeFormatted = ($fee === 0.0) ? ($data['totalFees'] ?? '') : number_format($fee, 2);
 
@@ -392,39 +439,60 @@ function GenerateServiceContract($clientEmail, $data) {
         'DATEGENERATED'         => $dateGeneratedFormatted,
     ];
 
-    $filledDocx = null;
+    $tempDocx = null;
+    $htmlTemp = null;
     try {
-        // 1) Token-fill the .docx (handles split runs), write a temp .docx
-        $filledDocx = tempnam(sys_get_temp_dir(), 'simeck_docx_') . '.docx';
-        FillDocxTokens($templateDocx, $tokenMap, $filledDocx);
+        $tempDocx = tempnam(sys_get_temp_dir(), 'simeck_docx_') . '.docx';
+        FillDocxTokens($templateDocx, $tokenMap, $tempDocx);
+        SimeckDebugLog('GENC', 'FillDocxTokens OK size=' . filesize($tempDocx));
 
-        // 2) Convert filled .docx → PDF with LibreOffice headless
-        $outDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'simeck_docx_out_' . substr(md5($filledDocx), 0, 8);
-        if (!is_dir($outDir)) { mkdir($outDir, 0755, true); }
-        $pdfTemp = ConvertDocxToPdf($filledDocx, $outDir);
+        $phpWord = \PhpOffice\PhpWord\IOFactory::load($tempDocx);
+        $htmlWriter = \PhpOffice\PhpWord\IOFactory::createWriter($phpWord, 'HTML');
+        $htmlTemp = tempnam(sys_get_temp_dir(), 'simeck_html_') . '.html';
+        $htmlWriter->save($htmlTemp);
+        $htmlContent = file_get_contents($htmlTemp);
+        @unlink($htmlTemp);
+        SimeckDebugLog('GENC', 'PHPWord→HTML OK bytes=' . strlen($htmlContent));
 
-        // 3) Move PDF into its final location (handles cross-device moves)
-        if (!@rename($pdfTemp, $systemFilePath)) {
-            copy($pdfTemp, $systemFilePath);
-            @unlink($pdfTemp);
+        $options = new \Dompdf\Options();
+        $options->set('isRemoteEnabled', true);
+        $options->set('defaultMediaType', 'screen');
+        $options->set('defaultPaperSize', 'letter');
+        $options->set('defaultPaperOrientation', 'portrait');
+        $dompdf = new \Dompdf\Dompdf($options);
+        $dompdf->loadHtml($htmlContent);
+        $dompdf->render();
+        SimeckDebugLog('GENC', 'Dompdf render OK');
+
+        $pdfBytes = $dompdf->output();
+        $wrote = file_put_contents($systemFilePath, $pdfBytes);
+        $werr = (error_get_last() ? error_get_last()['message'] : '');
+        SimeckDebugLog('GENC', 'write=' . var_export($wrote, true) . ($werr ? ' err=' . $werr : '') . ' disk=' . (file_exists($systemFilePath) ? filesize($systemFilePath) : 'MISSING'));
+        if ($wrote === false) {
+            return ['success' => false, 'error' => 'Could not write PDF to ' . $systemFilePath . ' (' . $werr . ')'];
         }
-        @unlink($filledDocx);
+
     } catch (\Throwable $e) {
-        // Best-effort cleanup of any temp artifacts
-        if ($filledDocx && file_exists($filledDocx)) { @unlink($filledDocx); }
+        SimeckDebugLog('GENC', 'EXCEPTION ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+        if ($tempDocx && file_exists($tempDocx)) { @unlink($tempDocx); }
+        if ($htmlTemp && file_exists($htmlTemp)) { @unlink($htmlTemp); }
         return ['success' => false, 'error' => 'Contract generation failed: ' . $e->getMessage()];
     }
+    finally {
+        if ($tempDocx && file_exists($tempDocx)) { @unlink($tempDocx); }
+    }
 
-    // ── Record it in clientdocuments ──
     $pdo = DBConnect();
     $stmt = $pdo->prepare("INSERT INTO clientdocuments (owner, filepath, uploaded_by, upload_time) VALUES (?, ?, ?, ?)");
+    $ownerToStore = $clientEmail;
     $stmt->execute([
-        $clientEmail,
+        $ownerToStore,
         $filePath,
         $_SESSION['username'] ?? 'admin',
         (!empty($data['dateGenerated']) ? $data['dateGenerated'] : date('Y-m-d H:i:s')),
     ]);
     $uploadID = $pdo->lastInsertId();
+    SimeckDebugLog('GENC', 'INSERT OK uploadID=' . $uploadID . ' owner="' . $ownerToStore . '" filepath=' . $filePath);
 
     return [
         'success' => true,
@@ -433,85 +501,7 @@ function GenerateServiceContract($clientEmail, $data) {
     ];
 }
 
-/* ============================================================
- * Service-contract helpers (LibreOffice headless pipeline)
- * ==========================================================*/
 
-// Resolve the LibreOffice binary (Windows + Linux). Override with the
-// LIBREOFFICE_BINARY constant or the SIMECK_LIBREOFFICE env var if auto-detect misses.
-function ResolveLibreOfficeBinary() {
-    if (defined('LIBREOFFICE_BINARY') && LIBREOFFICE_BINARY) {
-        return LIBREOFFICE_BINARY;
-    }
-    $env = getenv('SIMECK_LIBREOFFICE');
-    if ($env) { return $env; }
-
-    $candidates = [];
-    if (stripos(PHP_OS_FAMILY, 'WIN') === 0) {
-        $candidates = [
-            'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
-            'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
-        ];
-    } else {
-        $candidates = ['/usr/bin/soffice', '/usr/bin/libreoffice', '/usr/local/bin/soffice'];
-    }
-    foreach ($candidates as $c) {
-        if (file_exists($c)) { return $c; }
-    }
-    // Fall back to PATH lookup
-    $which = (stripos(PHP_OS_FAMILY, 'WIN') === 0) ? 'where' : 'which';
-    foreach (['soffice', 'libreoffice'] as $bin) {
-        $out = @shell_exec($which . ' ' . escapeshellarg($bin) . ' 2>nul');
-        if ($out && trim($out) !== '') { return trim(explode("\n", $out)[0]); }
-    }
-    throw new RuntimeException('LibreOffice not found. Install it and/or set the LIBREOFFICE_BINARY constant.');
-}
-
-// Convert a .docx to .pdf using LibreOffice headless, with a hard timeout.
-function ConvertDocxToPdf($docxPath, $outDir) {
-    $binary = ResolveLibreOfficeBinary();
-    $loProfile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'lo_profile_' . substr(md5($docxPath), 0, 10);
-
-    $cmd = escapeshellarg($binary)
-         . ' --headless --norestore --convert-to pdf'
-         . ' --outdir ' . escapeshellarg($outDir)
-         . ' --env:UserInstallation=file:///' . str_replace('\\', '/', $loProfile)
-         . ' ' . escapeshellarg($docxPath);
-
-    $process = proc_open($cmd, [1 => ['pipe','w'], 2 => ['pipe','w']], $pipes);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start LibreOffice (proc_open failed).');
-    }
-    stream_set_blocking($pipes[1], false);
-    stream_set_blocking($pipes[2], false);
-
-    $timeout = 120;
-    $start = microtime(true);
-    $stdout = ''; $stderr = '';
-    $running = true;
-    while ($running) {
-        $status = proc_get_status($process);
-        if (!$status['running']) { $running = false; }
-        else if ((microtime(true) - $start) > $timeout) {
-            proc_terminate($process);
-            throw new RuntimeException('LibreOffice timed out after ' . $timeout . 's. stderr: ' . $stderr);
-        } else {
-            $stdout .= stream_get_contents($pipes[1]);
-            $stderr .= stream_get_contents($pipes[2]);
-            usleep(50000);
-        }
-    }
-    fclose($pipes[1]); fclose($pipes[2]);
-    $exitCode = proc_close($process);
-
-    $base = basename($docxPath, '.docx');
-    $pdf = $outDir . DIRECTORY_SEPARATOR . $base . '.pdf';
-    if (!file_exists($pdf)) { $pdf = $outDir . DIRECTORY_SEPARATOR . $base . '.docx.pdf'; }
-    if (!file_exists($pdf)) {
-        throw new RuntimeException('LibreOffice produced no PDF (exit ' . $exitCode . '). stderr: ' . $stderr);
-    }
-    return $pdf;
-}
 
 // Fill tokens in a .docx by rewriting word/document.xml, writing a new .docx.
 function FillDocxTokens($templateDocx, $tokenMap, $filledDocxOut) {

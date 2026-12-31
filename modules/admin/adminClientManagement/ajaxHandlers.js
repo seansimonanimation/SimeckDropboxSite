@@ -113,10 +113,8 @@ function initClientPageListeners() {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             })
             .then(function(r) { return r.text(); })
-             .then(function(html) {
-                // Remove any previously-opened Document Wizard island.
-                // Its id is "fi-Document Wizard" (a SPACE), so locate it via the
-                // unique form id instead.
+            .then(function(html) {
+                // Remove any previously-opened Document Wizard island (locate via the unique form id)
                 var prevForm = document.getElementById('dw-service-contract-form');
                 if (prevForm) {
                     var prev = prevForm.closest('.floating-island') || prevForm;
@@ -125,23 +123,15 @@ function initClientPageListeners() {
 
                 document.body.insertAdjacentHTML('beforeend', html);
 
-                // insertAdjacentHTML does NOT run <script> tags — re-create each
-                // as a live node inside the just-inserted island so its JS executes.
+                // Bind directly here (this script is already running) — do NOT
+                // rely on injected <script> tags, which browsers do not execute.
                 var formEl = document.getElementById('dw-service-contract-form');
                 var island = formEl && formEl.closest('.floating-island');
-                if (island) {
-                    Array.prototype.slice.call(island.querySelectorAll('script')).forEach(function(old) {
-                        var s = document.createElement('script');
-                        for (var i = 0; i < old.attributes.length; i++) {
-                            s.setAttribute(old.attributes[i].name, old.attributes[i].value);
-                        }
-                        s.textContent = old.textContent;
-                        old.parentNode.replaceChild(s, old);   // replacement triggers execution
-                    });
-                }
+                if (island) { initDocumentWizard(island); }
             })
         })
     })
+
     
 
 
@@ -193,3 +183,75 @@ function initClientPageListeners() {
 document.addEventListener('DOMContentLoaded', function() {
     initClientPageListeners();
 });
+// ── Document Wizard island behavior (tabs + service-contract submit) ──
+// Bound from a known-executing context; does NOT rely on injected <script> tags.
+function initDocumentWizard(island) {
+    function htmlEscape(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+            return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
+        });
+    }
+
+    // Tab switching (scoped to this island)
+    island.querySelectorAll('.dw-tab-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            island.querySelectorAll('.dw-tab-btn').forEach(function(b) { b.classList.remove('dw-tab-active'); });
+            island.querySelectorAll('.dw-tab-panel').forEach(function(p) { p.style.display = 'none'; });
+            btn.classList.add('dw-tab-active');
+            var target = island.querySelector('#' + btn.dataset.target);
+            if (target) target.style.display = 'block';
+        });
+    });
+
+    // Service Contract form submit (AJAX)
+    var form = island.querySelector('#dw-service-contract-form');
+    if (form) {
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            var status = island.querySelector('#dw-status');
+            var formData = new FormData(form);
+
+            if (status) { status.className = 'dw-status'; status.style.display = 'block'; status.textContent = 'Generating contract…'; }
+
+            var endpoint = 'modules/admin/adminClientManagement/endpoints/generateServiceContractEndpoint.php';
+            console.log('[DocumentWizard] submit →', endpoint);
+            console.log('[DocumentWizard] FormData =', JSON.stringify(Object.fromEntries(formData.entries())));
+
+            try {
+                var resp = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: formData
+                });
+                var raw = await resp.text();
+                console.log('[DocumentWizard] HTTP', resp.status, 'RAW =', raw);
+                var data;
+                try { data = JSON.parse(raw); }
+                catch (pe) { throw new Error('Non-JSON response: ' + raw.slice(0, 300)); }
+                console.log('[DocumentWizard] PARSED =', JSON.stringify(data));
+
+                if (data.success) {
+                    console.log('[DocumentWizard] SUCCESS → refreshContent()');
+                    if (status) {
+                        status.className = 'dw-status success';
+                        status.innerHTML = '✅ "' + htmlEscape(data.fileName) + '" filed to the client. Refreshing card…' +
+                            '<div style="margin-top:6px;font-size:0.78rem;color:var(--color-text-dim,#666);">Close this island to see the updated card.</div>';
+                    }
+                    if (typeof refreshContent === 'function') {
+                        refreshContent()
+                            .then(function(){ console.log('[DocumentWizard] refreshContent RESOLVED'); })
+                            .catch(function (err) { console.warn('[DocumentWizard] refreshContent REJECTED:', err); });
+                    } else {
+                        console.warn('[DocumentWizard] refreshContent is NOT a function — card will not update');
+                    }
+                } else {
+                    console.error('[DocumentWizard] FAIL:', data.error);
+                    if (status) { status.className = 'dw-status error'; status.textContent = 'Error: ' + (data.error || 'unknown'); }
+                }
+            } catch (err) {
+                console.error('[DocumentWizard] CATCH:', err);
+                if (status) { status.className = 'dw-status error'; status.textContent = 'Request failed: ' + err.message; }
+            }
+        });
+    }
+}

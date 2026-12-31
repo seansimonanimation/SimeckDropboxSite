@@ -14,7 +14,7 @@ include_once __ROOT__ . '/libraries/clientManagement/adminClientManagementLib.ph
 //Includes for both PHP AND JavaScript (AJAX handlers)
 include_once __ROOT__ . '/modules/admin/adminClientManagement/issets.php';
 ?>
-<script src="modules/admin/adminClientManagement/ajaxHandlers.js"></script>
+<script src="modules/admin/adminClientManagement/ajaxHandlers.js?v=<?= @filemtime(__ROOT__ . '/modules/admin/adminClientManagement/ajaxHandlers.js') ?>"></script>
 
 <link rel="stylesheet" href="/css/moduleStyle.css">
 <div class="module">
