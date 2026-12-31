@@ -91,6 +91,34 @@ function SetArtistPhoneInfo($username, $countryCode, $phoneNumber, $receiveTexts
     ]);
 }
 
+// ════════════════════════════════════════════════════
+//  SIGNATURE IMAGE  (LONGBLOB in `artists.signature_image`)
+// ════════════════════════════════════════════════════
+
+function GetArtistSignature($username){
+    $pdo = DBConnect();
+    $stmt = $pdo->prepare("SELECT signature_image FROM artists WHERE username = ?");
+    $stmt->execute([$username]);
+    $blob = $stmt->fetchColumn(0);
+    if($blob === false || $blob === null || $blob === ''){
+        return false;
+    }
+    return $blob;
+}
+
+function SetArtistSignature($username, $pngBinary){
+    $pdo = DBConnect();
+    $stmt = $pdo->prepare("UPDATE artists SET signature_image = ? WHERE username = ?");
+    $stmt->bindValue(2, $username, PDO::PARAM_STR);
+    if($pngBinary === null || $pngBinary === false || $pngBinary === ''){
+        // null / empty = clear the stored signature
+        $stmt->bindValue(1, null, PDO::PARAM_LOB);
+    } else {
+        $stmt->bindValue(1, $pngBinary, PDO::PARAM_LOB);
+    }
+    return $stmt->execute();
+}
+
 function GetClientPhoneInfo($username){
     $rows = PullDBValues("phone_country_code, phone_number, receive_texts", "clients", "username", $username);
     $row = $rows[0] ?? null;

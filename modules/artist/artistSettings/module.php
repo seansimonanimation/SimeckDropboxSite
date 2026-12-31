@@ -25,6 +25,11 @@ if(isset($_GET['pw_changed'])){
 if(isset($_GET['av_saved'])){
     $successMessage = 'Availability saved successfully.';
 }
+
+if(isset($_GET['sig_saved'])){
+    $successMessage = 'Signature saved successfully.';
+}
+
 // Check if there's an active weekly override to show a notice
 $hasWeekOverride = false;
 if(isset($_SESSION['username'])){
@@ -65,6 +70,36 @@ if(!IsImpersonating()){
         }
     }
 
+            // ── Signature Save ──
+    if(isset($_POST['save_signature'])){
+        $b64 = trim($_POST['signature_data'] ?? '');
+        if($b64 === ''){
+            // Blank canvas = clear the signature
+            if(SetArtistSignature($_SESSION['username'], null)){
+                LogSimeckAction('Signature cleared', 'Artist cleared their stored signature.', 'System');
+                header("Location: ?sig_saved=1");
+                exit;
+            } else {
+                $errorMessage = 'Database error. Signature was not cleared.';
+            }
+        } else {
+            $bytes = base64_decode($b64, true);
+            // Validate it's a genuine PNG (8-byte magic header)
+            if($bytes === false || strlen($bytes) < 8 || substr($bytes, 0, 8) !== "\x89PNG\r\n\x1a\n"){
+                $errorMessage = 'Invalid signature image. Please try again.';
+            } else {
+                if(SetArtistSignature($_SESSION['username'], $bytes)){
+                    LogSimeckAction('Signature updated', 'Artist saved a new signature.', 'System');
+                    header("Location: ?sig_saved=1");
+                    exit;
+                } else {
+                    $errorMessage = 'Database error. Signature was not saved.';
+                }
+            }
+        }
+    }
+}
+
     // ── Password Change ──
 
     if(isset($_POST['ArtistChangePW'])){
@@ -100,7 +135,7 @@ if(!IsImpersonating()){
             $errorMessage = 'Invalid availability data. Please try again.';
         }
     }
-}
+
     // ── Time Off Submission ──
     if(isset($_POST['submit_timeoff'])){
         $username = $_SESSION['username'];
@@ -302,7 +337,37 @@ function verifyCurrentPW($currentPW, $artistData){
                 </form>
             </div>
         </div>
-             <div class="module-card module-card--placeholder"></div>           
+        <!-- ════════════════════════════════════════════════════════════════ -->
+        <!--  SIGNATURE SETTINGS                                              -->
+        <!-- ════════════════════════════════════════════════════════════════ -->
+        <?php
+        $existingSignature    = GetArtistSignature($_SESSION['username']);
+        $existingSignatureB64 = $existingSignature ? base64_encode($existingSignature) : '';
+        ?>
+        <div class="module-card module-card--span-1">
+            <div class="module-card__header">
+                <h3 class="module-card__title">Signature Settings</h3>
+            </div>
+            <div class="module-card__content">
+                <p style="font-size:0.82rem;color:var(--color-text-muted,#888);margin:0 0 12px 0;">
+                    Used for autosigning client-facing documents
+                </p>
+                <form method="POST" action="">
+                    <input type="hidden" name="save_signature" value="1" />
+                    <input type="hidden" name="signature_data" id="signature-data" value="" />
+                    <canvas id="signature-canvas" width="600" height="180"
+                           data-existing="<?php echo htmlspecialchars($existingSignatureB64); ?>"
+                           style="width:100%;height:auto;display:block;background:#ffffff;
+                                  border:1px dashed var(--color-border,#ccc);border-radius:8px;
+                                  cursor:crosshair;touch-action:none;"></canvas>
+                    <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                        <button type="button" id="signature-clear-btn" class="module-button" style="padding:6px 16px;">Clear</button>
+                        <button type="submit" class="module-button" style="padding:6px 18px;">Apply</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+          
              <div class="module-card module-card--placeholder"></div>
              <div class="module-card module-card--placeholder"></div>
 
@@ -391,6 +456,8 @@ function verifyCurrentPW($currentPW, $artistData){
 
 <!-- ═══ Availability Grid JavaScript ═══ -->
 <script src="/modules/artist/artistSettings/availability.js"></script>
+<!-- ═══ Signature Grid JavaScript ═══ -->
+<script src="/modules/artist/artistSettings/signature.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function(){
     var initialStr = <?php echo json_encode($_SESSION['availability'] ?? '0|0|0|0|0|0|0'); ?>;
